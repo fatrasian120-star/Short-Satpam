@@ -1,18 +1,15 @@
-name: Render Short Satpam
+name: Render Short Dealer
 
-# Cara pakai: taruh proyek.zip di root repo + file ini di .github/workflows/render.yml,
-# lalu tab Actions -> "Render Short Satpam" -> Run workflow.
 on:
   workflow_dispatch:
 
 env:
-  FRAMES: 1702        # 56.73 detik x 30 fps
-  CHUNK: 86           # 20 potongan x 86 frame, jalan paralel
+  FRAMES: 1580        # 52,68 detik x 30 fps
+  CHUNK: 80           # 20 potongan x 80 frame, jalan paralel
   FPS: 30
-  SOFTGL: 1           # runner GitHub tidak punya GPU -> Chrome pakai SwiftShader
+  SOFTGL: 1
 
 jobs:
-  # 1) cek cepat: QA target terukur + uji render 3 still. Kalau gagal, 20 job render tidak dibuang percuma.
   cek:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -21,17 +18,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Buka proyek.zip
+      - name: Buka proyek2.zip
         run: |
-          test -f proyek.zip || { echo "::error::proyek.zip tidak ada di root repo"; exit 1; }
-          unzip -q proyek.zip -d work
+          test -f proyek2.zip || { echo "::error::proyek2.zip tidak ada di root repo"; exit 1; }
+          unzip -q proyek2.zip -d work
       - name: Pasang three.js
         run: npm ci --prefix work/kit/web
       - name: Font + Python
         run: |
           fc-list | grep -qi "DejaVu Sans" || sudo apt-get install -y fonts-dejavu-core
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          ffmpeg -version | head -1
           pip install numpy pillow
-      - name: QA target terukur (kamera, durasi shot, jeda gag, freeze, objek hidup)
+      - name: QA target terukur
         run: cd work/proj && node qa.mjs timeline.json
       - name: Uji render 3 still
         run: |
@@ -39,11 +38,10 @@ jobs:
           python3 work/tools/check_exposure.py work/out --fps 2 || true
       - uses: actions/upload-artifact@v4
         with:
-          name: cek-still
+          name: cek-still-dealer
           path: work/out/*.png
           retention-days: 3
 
-  # 2) render paralel: tiap job menggambar 86 frame lalu langsung dijadikan potongan video (hemat kuota artifact)
   render:
     needs: cek
     runs-on: ubuntu-latest
@@ -57,17 +55,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Buka proyek.zip + pasang three.js
+      - name: Buka proyek2.zip + pasang three.js
         run: |
-          unzip -q proyek.zip -d work
+          unzip -q proyek2.zip -d work
           npm ci --prefix work/kit/web
           fc-list | grep -qi "DejaVu Sans" || sudo apt-get install -y fonts-dejavu-core
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
       - name: Gambar frame potongan ini
         run: |
           S=$(( ${{ matrix.chunk }} * CHUNK )); E=$(( S + CHUNK - 1 ))
           echo "frame $S - $E"
-          node work/kit/cartoon/make.mjs work/proj/scene.js work/frames --range $S-$E
-      - name: Jadikan potongan video (tanpa B-frame, GOP 1 detik, supaya bisa disambung tanpa encode ulang)
+          for try in 1 2 3 4; do
+            rm -rf work/frames
+            if node work/kit/cartoon/make.mjs work/proj/scene.js work/frames --range $S-$E; then ok=1; break; fi
+            echo "::warning::percobaan $try gagal, ulangi 10 detik lagi"; pkill -f chrome || true; sleep 10
+          done
+          test "${ok:-0}" = 1
+      - name: Jadikan potongan video
         run: |
           S=$(( ${{ matrix.chunk }} * CHUNK ))
           N=$(ls work/frames/*.png | wc -l)
@@ -83,15 +87,16 @@ jobs:
           path: seg_*.mp4
           retention-days: 1
 
-  # 3) rakit: sambung potongan, pasang audio (narasi + SFX + musik, -14 LUFS), cek frame & exposure
   rakit:
     needs: render
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Buka proyek.zip
-        run: unzip -q proyek.zip -d work
+      - name: Buka proyek2.zip + pasang ffmpeg
+        run: |
+          unzip -q proyek2.zip -d work
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
       - uses: actions/download-artifact@v4
         with:
           pattern: seg-*
@@ -103,25 +108,25 @@ jobs:
           ls segs/seg_*.mp4 | sort | sed "s|^|file '$PWD/|; s|\$|'|" > list.txt
           ffmpeg -y -loglevel error -f concat -safe 0 -i list.txt -c copy video_noaudio.mp4
           ffmpeg -y -loglevel error -i video_noaudio.mp4 -i work/proj/audio/mix.flac \
-            -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -ar 48000 -shortest -movflags +faststart \
-            Short-Satpam-Tolak-Amplop.mp4
-      - name: Verifikasi jumlah frame + durasi
+            -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -ar 48000 -movflags +faststart \
+            Short-Dealer-Beli-Mobil-Tunai.mp4
+      - name: Verifikasi jumlah frame
         run: |
-          F=$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 Short-Satpam-Tolak-Amplop.mp4)
-          D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 Short-Satpam-Tolak-Amplop.mp4)
+          F=$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 Short-Dealer-Beli-Mobil-Tunai.mp4)
+          D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 Short-Dealer-Beli-Mobil-Tunai.mp4)
           echo "frame=$F (harus $FRAMES)  durasi=$D detik"
-          test "$F" -eq "$FRAMES" || { echo "::error::jumlah frame tidak cocok - ada potongan yang hilang"; exit 1; }
-      - name: Cek exposure (frame putih >35% / hitam >70%)
+          test "$F" -eq "$FRAMES" || { echo "::error::jumlah frame tidak cocok"; exit 1; }
+      - name: Cek exposure
         continue-on-error: true
         run: |
           pip install numpy pillow
-          python3 work/tools/check_exposure.py Short-Satpam-Tolak-Amplop.mp4 --fps 2
+          python3 work/tools/check_exposure.py Short-Dealer-Beli-Mobil-Tunai.mp4 --fps 2
       - name: Contact sheet
-        run: ffmpeg -y -loglevel error -i Short-Satpam-Tolak-Amplop.mp4 -vf "fps=1/4,scale=216:-1,tile=7x2" -frames:v 1 contact-sheet.jpg
+        run: ffmpeg -y -loglevel error -i Short-Dealer-Beli-Mobil-Tunai.mp4 -vf "fps=1/4,scale=216:-1,tile=7x2" -frames:v 1 contact-sheet.jpg
       - uses: actions/upload-artifact@v4
         with:
-          name: Short-Satpam-FINAL
+          name: Short-Dealer-FINAL
           path: |
-            Short-Satpam-Tolak-Amplop.mp4
+            Short-Dealer-Beli-Mobil-Tunai.mp4
             contact-sheet.jpg
           retention-days: 14
