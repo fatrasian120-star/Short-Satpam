@@ -1,5 +1,7 @@
 name: Render Short Dealer
 
+# Cara pakai: taruh proyek2.zip di root repo + file ini di .github/workflows/render2.yml,
+# lalu tab Actions -> "Render Short Dealer" -> Run workflow.
 on:
   workflow_dispatch:
 
@@ -7,7 +9,7 @@ env:
   FRAMES: 1580        # 52,68 detik x 30 fps
   CHUNK: 80           # 20 potongan x 80 frame, jalan paralel
   FPS: 30
-  SOFTGL: 1
+  SOFTGL: 1           # runner GitHub tidak punya GPU -> Chrome pakai SwiftShader
 
 jobs:
   cek:
@@ -110,12 +112,12 @@ jobs:
           ffmpeg -y -loglevel error -i video_noaudio.mp4 -i work/proj/audio/mix.flac \
             -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -ar 48000 -movflags +faststart \
             Short-Dealer-Beli-Mobil-Tunai.mp4
-      - name: Verifikasi jumlah frame
+      - name: Verifikasi jumlah frame + durasi
         run: |
           F=$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 Short-Dealer-Beli-Mobil-Tunai.mp4)
           D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 Short-Dealer-Beli-Mobil-Tunai.mp4)
           echo "frame=$F (harus $FRAMES)  durasi=$D detik"
-          test "$F" -eq "$FRAMES" || { echo "::error::jumlah frame tidak cocok"; exit 1; }
+          test "$F" -eq "$FRAMES" || { echo "::error::jumlah frame tidak cocok - ada potongan yang hilang"; exit 1; }
       - name: Cek exposure
         continue-on-error: true
         run: |
